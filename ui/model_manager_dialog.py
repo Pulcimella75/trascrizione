@@ -218,3 +218,16 @@ class ModelManagerDialog(QDialog):
         self._deleter.error.connect(
             lambda e: QMessageBox.critical(self, "Errore", e))
         self._deleter.start()
+
+    def closeEvent(self, event):
+        if (self._worker and self._worker.isRunning()) or (
+            self._deleter and self._deleter.isRunning()
+        ):
+            QMessageBox.warning(
+                self,
+                "Operazione in corso",
+                "Attendi il completamento del download o dell'eliminazione prima di chiudere.",
+            )
+            event.ignore()
+            return
+        super().closeEvent(event)

@@ -10,11 +10,17 @@ import shutil
 import time
 import glob
 import wave
+from urllib.parse import urlparse, parse_qs
 from pathlib import Path
 from PyQt5.QtCore import QThread, pyqtSignal
 from core.logger import get_logger
 
 logger = get_logger("Downloader")
+
+
+class _DownloadAborted(Exception):
+    """Eccezione interna per annullamento cooperativo del download."""
+    pass
 
 def sanitize_filename(name: str) -> str:
     return re.sub(r'[\\/*?:"<>|]', "_", name)
@@ -34,15 +40,40 @@ class YouTubeDownloaderWorker(QThread):
         self.temp_dir = temp_dir
         self.cookies_file = cookies_file
         self.final_wav_path = ""
+        self._abort = False
         self.v_id = self.get_v_id(url)
+
+    def abort(self):
+        """Richiede l'annullamento cooperativo del download in corso."""
+        self._abort = True
 
     @staticmethod
     def get_v_id(url: str) -> str:
         """Estrae l'ID del video YouTube dall'URL."""
-        if "v=" in url:
-            return url.split("v=")[1].split("&")[0]
-        elif "youtu.be/" in url:
-            return url.split("youtu.be/")[1].split("?")[0]
+        if not url:
+            return "unknown"
+        raw = url.strip()
+        if "://" not in raw:
+            raw = "https://" + raw
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        path = parsed.path or ""
+
+        if host in ("youtu.be", "www.youtu.be"):
+            candidate = path.strip("/").split("/")[0]
+            if candidate:
+                return candidate
+
+        if parsed.query:
+            qs = parse_qs(parsed.query)
+            v_list = qs.get("v")
+            if v_list and v_list[0]:
+                return v_list[0]
+
+        m = re.search(r"/(?:live|shorts)/([^/?&#]+)", path)
+        if m:
+            return m.group(1)
+
         return "unknown"
 
     @staticmethod
@@ -84,6 +115,9 @@ class YouTubeDownloaderWorker(QThread):
     def run(self):
         try:
             self._download()
+        except _DownloadAborted:
+            logger.info(f"Download annullato dall'utente per {self.v_id}.")
+            self.status.emit("Download annullato.")
         except Exception as e:
             self.error.emit(strip_ansi(str(e)))
 
@@ -103,9 +137,23 @@ class YouTubeDownloaderWorker(QThread):
                 pass
 
     def _download(self):
-        import yt_dlp
         os.makedirs(self.temp_dir, exist_ok=True)
-        
+
+        if self._abort:
+            raise _DownloadAborted()
+
+        # 0. Controllo cache locale immediato (funziona anche offline)
+        already = self.check_if_downloaded(self.url, self.temp_dir)
+        if already:
+            logger.info(f"File già presente in cache (skip download): {already}")
+            self.final_wav_path = already
+            self.status.emit(f"File già presente: {os.path.basename(already)}")
+            self.progress.emit(100)
+            self.finished.emit(self.url, already)
+            return
+
+        import yt_dlp
+
         # 1. Recupero Info con tentativi multipli
         self.status.emit("Analisi video (bypass YouTube protection)...")
         self.progress.emit(10)
@@ -120,6 +168,8 @@ class YouTubeDownloaderWorker(QThread):
         clients = ['tv_embedded', 'android', 'ios', 'mweb', 'web']
         
         for client in clients:
+            if self._abort:
+                raise _DownloadAborted()
             self.status.emit(f"Analisi con client: {client}...")
             ydl_opts = {
                 'quiet': True, 'no_warnings': True,
@@ -135,6 +185,8 @@ class YouTubeDownloaderWorker(QThread):
                         selected_client = client
                         logger.info(f"Info estratte con client '{client}' per {self.v_id}")
                         break
+            except _DownloadAborted:
+                raise
             except Exception as e:
                 logger.warning(f"Client '{client}' fallito per {self.v_id}: {e}")
                 continue
@@ -175,6 +227,8 @@ class YouTubeDownloaderWorker(QThread):
         ]
         
         def progress_hook(d):
+            if self._abort:
+                raise _DownloadAborted()
             if d['status'] == 'downloading':
                 p = d.get('_percent_str', '0%').replace('%','')
                 try: val = int(float(p))
@@ -193,7 +247,11 @@ class YouTubeDownloaderWorker(QThread):
         for fmt in format_list:
             if success:
                 break
+            if self._abort:
+                raise _DownloadAborted()
             for client in download_clients:
+                if self._abort:
+                    raise _DownloadAborted()
                 client_label = client if client else "default"
                 self.status.emit(f"Tentativo formato: {fmt} (client: {client_label})...")
                 opts = {
@@ -246,6 +304,9 @@ class YouTubeDownloaderWorker(QThread):
                             ]
                             logger.warning(f"Formato '{fmt}' (client '{client_label}'): WAV non valido. File trovati: {all_files}")
                             self._cleanup_output_family(output_template, final_wav)
+                except _DownloadAborted:
+                    self._cleanup_output_family(output_template, final_wav)
+                    raise
                 except Exception as e:
                     last_err = str(e)
                     logger.error(f"Errore download formato '{fmt}' (client '{client_label}') per {v_id}: {e}")

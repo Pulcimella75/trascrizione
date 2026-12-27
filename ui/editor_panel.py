@@ -202,13 +202,24 @@ class FormattingToolbar(QToolBar):
         btns.rejected.connect(dlg.reject)
         form.addRow(btns)
         if dlg.exec_() == QDialog.Accepted:
-            text = self.editor.toPlainText()
-            new_text = text.replace(find_edit.text(), replace_edit.text())
-            if new_text != text:
-                # mantieni HTML ma sostituisci nel testo plain
-                html = self.editor.toHtml()
-                html = html.replace(find_edit.text(), replace_edit.text())
-                self.editor.setHtml(html)
+            find_text = find_edit.text()
+            replace_text = replace_edit.text()
+            if not find_text:
+                return
+            doc = self.editor.document()
+            edit_cursor = QTextCursor(doc)
+            edit_cursor.beginEditBlock()
+            try:
+                search_cursor = QTextCursor(doc)
+                search_cursor.movePosition(QTextCursor.Start)
+                while True:
+                    found = doc.find(find_text, search_cursor)
+                    if found.isNull():
+                        break
+                    found.insertText(replace_text)
+                    search_cursor = found
+            finally:
+                edit_cursor.endEditBlock()
 
     # ── Sincronizzazione stato ─────────────────────────────────────────────
 
@@ -380,7 +391,7 @@ class EditorPanel(QWidget):
 
 class EditorDialog(QDialog):
     """Finestra popup che contiene l'EditorPanel."""
-    def __init__(self, parent=None, title="Editor Testo Testuale"):
+    def __init__(self, parent=None, title="Editor Trascrizione"):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(800, 600)

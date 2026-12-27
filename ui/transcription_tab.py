@@ -317,6 +317,13 @@ class TranscriptionTab(QWidget):
         start = self.time_range.get_start_sec()
         end   = self.time_range.get_end_sec()
 
+        if end > 0 and end <= start:
+            QMessageBox.warning(
+                self, "Intervallo non valido",
+                "L'istante di fine deve essere maggiore dell'istante di inizio "
+                "(oppure 0:00 per arrivare fino a fine file).")
+            return
+
         is_local = False
         if is_youtube:
             local_path = YouTubeDownloaderWorker.check_if_downloaded(path, self._settings.temp_dir)
@@ -352,6 +359,19 @@ class TranscriptionTab(QWidget):
                 "Scarica un modello dal menu Modelli → Gestione Modelli.")
             return
 
+        local_set = set(local_models)
+        missing = sorted({
+            it.model for it in pending
+            if it.model not in local_set
+        })
+        if missing:
+            QMessageBox.warning(
+                self, "Modello non disponibile",
+                "Alcuni file in coda usano un modello non installato:\n"
+                + "\n".join(f"• {m}" for m in missing)
+                + "\n\nScarica il modello mancante o rimuovi e riaggiungi i file.")
+            return
+
         self._is_running = True
         self._set_ui_running(True)
         self._process_next()
@@ -366,7 +386,7 @@ class TranscriptionTab(QWidget):
             return
 
         item = pending[0]
-        self.queue_panel.update_status(item.file_path, FileStatus.RUNNING)
+        self.queue_panel.update_status(item, FileStatus.RUNNING)
 
         # YouTube: prima scarica, poi trascrive
         if item.file_path.startswith("http"):
@@ -396,14 +416,14 @@ class TranscriptionTab(QWidget):
                     pass
             if item.download_retries < self.MAX_DOWNLOAD_RETRIES:
                 item.download_retries += 1
-                item.file_path = item.source_url or item.file_path
-                self.queue_panel.update_status(item.file_path, FileStatus.WAITING)
+                self.queue_panel.update_item_path(item, item.source_url or item.file_path)
+                self.queue_panel.update_status(item, FileStatus.WAITING)
                 self._update_status(f"File audio non valido, nuovo download (tentativo {item.download_retries}/{self.MAX_DOWNLOAD_RETRIES})...")
                 QTimer.singleShot(200, lambda it=item: self._download_youtube(it))
                 return
             self._on_item_error(item, "Download completato ma file WAV corrotto/non valido.")
             return
-        item.file_path = local_path
+        self.queue_panel.update_item_path(item, local_path)
         self._start_transcription(item)
 
     def _start_transcription(self, item: QueueItem):
@@ -431,7 +451,7 @@ class TranscriptionTab(QWidget):
         self._current_segments.append(text)
 
     def _on_item_done(self, item: QueueItem, segments, path: str):
-        self.queue_panel.update_status(item.file_path, FileStatus.DONE)
+        self.queue_panel.update_status(item, FileStatus.DONE)
         full_text = " ".join(s.text for s in segments)
         self.transcription_ready.emit(path, full_text)
         self.status_update.emit(f"Completato: {Path(path).name}")
@@ -449,8 +469,8 @@ class TranscriptionTab(QWidget):
             except OSError:
                 pass
             item.download_retries += 1
-            item.file_path = item.source_url
-            self.queue_panel.update_status(item.file_path, FileStatus.WAITING)
+            self.queue_panel.update_item_path(item, item.source_url)
+            self.queue_panel.update_status(item, FileStatus.WAITING)
             self._update_status(f"Audio corrotto rilevato, nuovo download (tentativo {item.download_retries}/{self.MAX_DOWNLOAD_RETRIES})...")
             QTimer.singleShot(200, lambda it=item: self._download_youtube(it))
             return
@@ -465,7 +485,7 @@ class TranscriptionTab(QWidget):
             self._ytdlp_check_worker.start()
             return
 
-        self.queue_panel.update_status(item.file_path, FileStatus.ERROR, error)
+        self.queue_panel.update_status(item, FileStatus.ERROR, error)
         QMessageBox.warning(
             self, "Errore trascrizione",
             f"Errore su '{Path(item.file_path).name}':\n{error}",
@@ -505,7 +525,7 @@ class TranscriptionTab(QWidget):
             extra += f", ultima disponibile: {latest}"
         extra += ")"
 
-        self.queue_panel.update_status(item.file_path, FileStatus.ERROR, error)
+        self.queue_panel.update_status(item, FileStatus.ERROR, error)
         QMessageBox.warning(
             self, "Errore trascrizione",
             f"Errore su '{Path(item.file_path).name}':\n{error}{extra}",
@@ -518,11 +538,11 @@ class TranscriptionTab(QWidget):
             if self._is_running:
                 QTimer.singleShot(200, lambda it=item: self._download_youtube(it))
                 return
-            self.queue_panel.update_status(item.file_path, FileStatus.WAITING)
+            self.queue_panel.update_status(item, FileStatus.WAITING)
             QMessageBox.information(self, "Aggiornamento yt-dlp", msg)
             return
 
-        self.queue_panel.update_status(item.file_path, FileStatus.ERROR, orig_error)
+        self.queue_panel.update_status(item, FileStatus.ERROR, orig_error)
         QMessageBox.warning(
             self, "Errore aggiornamento yt-dlp",
             f"Aggiornamento fallito:\n{msg}\n\nErrore download originale:\n{orig_error}",
@@ -541,9 +561,24 @@ class TranscriptionTab(QWidget):
         if self._worker and self._worker.isRunning():
             self._worker.abort()
         if self._yt_worker and self._yt_worker.isRunning():
-            self._yt_worker.terminate()
+            self._yt_worker.abort()
+        self.queue_panel.reset_running_to_waiting()
         self._set_ui_running(False)
         self._update_status("Trascrizione interrotta.")
+
+    def shutdown(self):
+        """Interrompe in sicurezza eventuali thread attivi prima della chiusura."""
+        self._is_running = False
+        for worker in (
+            self._worker,
+            self._yt_worker,
+            self._ytdlp_check_worker,
+            self._ytdlp_update_worker,
+        ):
+            if worker and worker.isRunning():
+                if hasattr(worker, "abort"):
+                    worker.abort()
+                worker.wait(3000)
 
     def _set_ui_running(self, running: bool):
         self.btn_start.setEnabled(not running)

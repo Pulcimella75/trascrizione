@@ -6,6 +6,7 @@ range temporale (start_sec / end_sec), dizionario parole personalizzate.
 """
 
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -123,7 +124,6 @@ class TranscriberWorker(QThread):
 
         # ── 2. Lancio Sottoprocesso Isolato per l'AI ───────────────────────
         import json
-        import subprocess
         import sys
         
         # Generiamo due file temporanei: uno per il config e uno per il risultato
@@ -134,11 +134,12 @@ class TranscriberWorker(QThread):
         
         outputs_to_clean.extend([cfg_file, res_file])
         
+        resolved_language = LANGUAGE_CODES.get(self.language, self.language)
         config = {
             "audio_path": audio_path,
             "model_dir": self.model_dir,
             "model_name": self.model_name,
-            "language": self.language,
+            "language": resolved_language,
             "custom_words": self.custom_words,
             "output_file": res_file
         }
@@ -182,7 +183,21 @@ class TranscriberWorker(QThread):
                     break
                     
                 if self._abort:
-                    process.terminate()
+                    try:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                    except OSError:
+                        pass
+                    finally:
+                        if process.stdout:
+                            try:
+                                process.stdout.close()
+                            except Exception:
+                                pass
                     self._cleanup_files(outputs_to_clean)
                     return
                     
@@ -224,14 +239,26 @@ class TranscriberWorker(QThread):
             return
 
         # Recuperiamo il file JSON finale con tutti i timestamp
-        if os.path.exists(res_file) and os.path.getsize(res_file) > 0:
-            try:
-                with open(res_file, "r", encoding="utf-8") as f:
-                    final_data = json.load(f)
-                    segments = [TranscriptionSegment(d["text"], d["start"], d["end"]) for d in final_data]
-            except Exception as e:
-                logger.error(f"Impossibile leggere il file dei risultati: {e}")
-                
+        if not os.path.exists(res_file) or os.path.getsize(res_file) == 0:
+            logger.error("Il file dei risultati della trascrizione è mancante o vuoto.")
+            self._cleanup_files(outputs_to_clean)
+            if not self._abort:
+                self.error.emit("Il motore di trascrizione non ha prodotto risultati validi.")
+            return []
+
+        try:
+            with open(res_file, "r", encoding="utf-8") as f:
+                final_data = json.load(f)
+            if not isinstance(final_data, list):
+                raise ValueError("Formato risultati non valido (attesa una lista).")
+            segments = [TranscriptionSegment(d["text"], d["start"], d["end"]) for d in final_data]
+        except Exception as e:
+            logger.error(f"Impossibile leggere il file dei risultati: {e}")
+            self._cleanup_files(outputs_to_clean)
+            if not self._abort:
+                self.error.emit(f"Errore lettura risultati trascrizione: {e}")
+            return []
+
         self._cleanup_files(outputs_to_clean)
 
         if not self._abort:
@@ -250,6 +277,15 @@ class TranscriberWorker(QThread):
 
     def _extract_audio(self, input_path: str) -> str:
         """Estrae l'audio in WAV temporaneo usando FFmpeg."""
+        if not shutil.which("ffmpeg"):
+            raise RuntimeError(
+                "FFmpeg non trovato nel sistema. Installa FFmpeg e assicurati che sia nel PATH."
+            )
+        if self.end_sec > 0 and self.end_sec <= self.start_sec:
+            raise ValueError(
+                f"Intervallo temporale non valido: fine ({self.end_sec}s) <= inizio ({self.start_sec}s)."
+            )
+
         tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
         tmp.close()
         output_path = tmp.name

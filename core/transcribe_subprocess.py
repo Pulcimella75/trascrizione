@@ -48,7 +48,7 @@ def main():
         
         segments_iter, info = model.transcribe(
             audio_path,
-            language=language if language != "auto" else None,
+            language=language if language and language != "auto" else None,
             initial_prompt=initial_prompt,
             beam_size=5,
             vad_filter=True,

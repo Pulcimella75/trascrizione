@@ -5,6 +5,7 @@ Salva i log in 'debug.log' e li stampa in console.
 """
 
 import logging
+import logging.handlers
 import os
 import sys
 from pathlib import Path
@@ -15,6 +16,8 @@ LOG_FILE = Path(__file__).parent.parent / "debug.log"
 def setup_logging():
     """Inizializza il logger globale."""
     logger = logging.getLogger("TrascrizioneApp")
+    if logger.handlers:
+        return logger
     logger.setLevel(logging.DEBUG)
 
     # Formato: [DATA ORA] [LIVELLO] [MODULO] Messaggio
@@ -23,8 +26,10 @@ def setup_logging():
         datefmt='%Y-%m-%d %H:%M:%S'
     )
 
-    # Handler per file (sovrascrive a ogni avvio per non accumulare GB)
-    file_handler = logging.FileHandler(LOG_FILE, mode='w', encoding='utf-8')
+    # Handler per file con rotazione (max 2 MB, 3 backup)
+    file_handler = logging.handlers.RotatingFileHandler(
+        LOG_FILE, maxBytes=2 * 1024 * 1024, backupCount=3, encoding='utf-8'
+    )
     file_handler.setFormatter(formatter)
     file_handler.setLevel(logging.DEBUG)
 

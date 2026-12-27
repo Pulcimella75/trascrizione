@@ -162,6 +162,7 @@ class MainWindow(QMainWindow):
                 pass
 
     def closeEvent(self, event):
+        self.transcription_tab.shutdown()
         self._settings.set(
             "window_geometry",
             bytes(self.saveGeometry().toHex()).decode()

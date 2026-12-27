@@ -158,15 +158,30 @@ class QueuePanel(QWidget):
         self._append_row(item)
         self._update_count()
 
-    def update_status(self, file_path: str, status: FileStatus,
+    def update_status(self, target, status: FileStatus,
                       error_msg: str = ""):
-        """Aggiorna lo stato di un elemento per percorso file."""
+        """Aggiorna lo stato di un elemento per riferimento QueueItem o percorso file."""
         for i, item in enumerate(self._items):
-            if item.file_path == file_path:
+            if (item is target) if isinstance(target, QueueItem) else (item.file_path == target):
                 item.status = status
                 item.error_msg = error_msg
                 self._refresh_row(i)
                 break
+
+    def update_item_path(self, item: QueueItem, new_path: str):
+        """Aggiorna il percorso file di un elemento e aggiorna la riga nella tabella."""
+        item.file_path = new_path
+        for i, it in enumerate(self._items):
+            if it is item:
+                self._refresh_row(i)
+                break
+
+    def reset_running_to_waiting(self):
+        """Reimposta tutti gli elementi in corso (RUNNING) a in attesa (WAITING)."""
+        for i, item in enumerate(self._items):
+            if item.status == FileStatus.RUNNING:
+                item.status = FileStatus.WAITING
+                self._refresh_row(i)
 
     def get_pending(self) -> list[QueueItem]:
         return [it for it in self._items if it.status == FileStatus.WAITING]
