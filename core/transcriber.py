@@ -275,7 +275,7 @@ class TranscriberWorker(QThread):
                     elif mtype == "progress":
                         self.progress.emit(msg["val"])
                     elif mtype == "segment":
-                        self.segment_ready.emit(self._make_segment(msg))
+                        self.segment_ready.emit(TranscriptionSegment(msg["text"], msg["start"], msg["end"]))
                         self.progress.emit(msg["pct"])
                     elif mtype == "error":
                         engine_error = f"Errore processo AI: {msg['msg']}"
@@ -321,7 +321,7 @@ class TranscriberWorker(QThread):
                 final_data = json.load(f)
             if not isinstance(final_data, list):
                 raise ValueError("Formato risultati non valido (attesa una lista).")
-            segments = [self._make_segment(d) for d in final_data]
+            segments = [TranscriptionSegment(d["text"], d["start"], d["end"]) for d in final_data]
         except Exception as e:
             logger.error(f"Impossibile leggere il file dei risultati: {e}")
             self._cleanup_files(outputs_to_clean)
@@ -338,11 +338,6 @@ class TranscriberWorker(QThread):
             self.finished.emit(segments, self.file_path)
             return segments
         return []
-
-    def _make_segment(self, data: dict) -> TranscriptionSegment:
-        """Crea un segmento con i tempi riferiti al file originale, non all'intervallo estratto."""
-        return TranscriptionSegment(
-            data["text"], data["start"] + self.start_sec, data["end"] + self.start_sec)
 
     def _cleanup_files(self, paths: list):
         for path in paths:

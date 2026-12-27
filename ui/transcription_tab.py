@@ -12,7 +12,7 @@ from PyQt5.QtGui import QDragEnterEvent, QDropEvent
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
     QComboBox, QLineEdit, QGroupBox, QProgressBar, QSizePolicy,
-    QMessageBox, QSpinBox, QFormLayout, QFileDialog, QCheckBox, QSplitter,
+    QMessageBox, QSpinBox, QFormLayout, QFileDialog, QSplitter,
 )
 
 from config.settings import AppSettings
@@ -261,12 +261,6 @@ class TranscriptionTab(QWidget):
         range_row = QHBoxLayout()
         range_row.addWidget(self.time_range)
         opt_layout.addRow("Intervallo:", range_row)
-
-        self.chk_timestamps = QCheckBox("Minutaggio nei paragrafi")
-        self.chk_timestamps.setChecked(self._settings.include_timestamps)
-        self.chk_timestamps.toggled.connect(
-            lambda on: setattr(self._settings, "include_timestamps", on))
-        self.live_panel.layout().addWidget(self.chk_timestamps)
 
         layout.addWidget(opt_box)
 
@@ -542,21 +536,16 @@ class TranscriptionTab(QWidget):
         self.live_panel.begin(
             Path(item.file_path).name,
             interval_sec=self._settings.live_update_sec,
-            timestamps=self._settings.include_timestamps and item.engine != ENGINE_GEMINI,
             live=item.engine != ENGINE_GEMINI,
         )
         worker.start()
 
     def _on_item_done(self, item: QueueItem, segments, path: str):
-        # Gemini restituisce un unico blocco di testo, senza tempi utilizzabili
-        timed = item.engine != ENGINE_GEMINI
-        item.result_text = build_text(
-            segments, timestamps=timed and self._settings.include_timestamps)
+        item.result_text = build_text(segments)
         save_error = ""
         try:
             item.output_path = save_transcription(
-                item.result_text, segments if timed else [],
-                self._settings.output_dir, Path(path).stem)
+                item.result_text, self._settings.output_dir, Path(path).stem)
         except OSError as e:
             save_error = f"Testo trascritto ma non salvato: {e}"
         self.queue_panel.update_status(item, FileStatus.DONE, save_error)

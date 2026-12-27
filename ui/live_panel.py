@@ -17,7 +17,6 @@ class LivePanel(QWidget):
         super().__init__(parent)
         self._segments: list = []
         self._shown = 0
-        self._timestamps = False
         self._active = False
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh)
@@ -37,11 +36,10 @@ class LivePanel(QWidget):
         layout.addWidget(self.lbl_info)
         layout.addWidget(self.text, stretch=1)
 
-    def begin(self, name: str, interval_sec: int, timestamps: bool, live: bool = True):
+    def begin(self, name: str, interval_sec: int, live: bool = True):
         """Prepara il pannello per un nuovo file."""
         self._segments = []
         self._shown = 0
-        self._timestamps = timestamps
         self._active = True
         self.text.clear()
         if live:
@@ -78,7 +76,7 @@ class LivePanel(QWidget):
         if len(self._segments) == self._shown:
             return
         self._shown = len(self._segments)
-        self._set_text(build_text(self._segments, self._timestamps))
+        self._set_text(build_text(self._segments))
 
     def _set_text(self, text: str):
         """Aggiorna il testo e segue la fine, salvo che si stia rileggendo più su."""

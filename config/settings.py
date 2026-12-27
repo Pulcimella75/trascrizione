@@ -21,7 +21,6 @@ _DEFAULT_SETTINGS = {
     "whisper_device": "auto",     # valid: "auto", "cuda", "cpu"
     "gemini_api_key": "",
     "gemini_mode": "smart",       # valid: "smart", "verbatim"
-    "include_timestamps": True,   # minutaggio [mm:ss] all'inizio di ogni paragrafo
     "live_update_sec": 30,        # ogni quanti secondi si aggiorna il testo in diretta
     "last_output_dir": "",
     "last_model_dir": "",
@@ -167,15 +166,6 @@ class AppSettings:
     @gemini_mode.setter
     def gemini_mode(self, value: str):
         self._data["gemini_mode"] = value
-        self.save()
-
-    @property
-    def include_timestamps(self) -> bool:
-        return bool(self._data.get("include_timestamps", True))
-
-    @include_timestamps.setter
-    def include_timestamps(self, value: bool):
-        self._data["include_timestamps"] = bool(value)
         self.save()
 
     @property
