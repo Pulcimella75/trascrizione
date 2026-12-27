@@ -310,33 +310,112 @@ class PrayerAgentWorker(QThread):
         """Identifica inizio e fine basandosi sui marker testuali liturgici."""
         markers = self._load_markers()
         start_markers = [m.lower() for m in markers.get("start_markers", [])]
+        pre_markers = [m.lower() for m in markers.get("pre_meditation_markers", [])]
         invocation_markers = [m.lower() for m in markers.get("end_invocation_markers", [])]
         
         start_sec = 0.0
-        end_sec = segments[-1].end
+        end_sec = segments[-1].end if segments else 0.0
         start_idx = 0
         
-        # 1. TROVA L'INIZIO (Post-Formula)
+        if not segments:
+            return start_sec, end_sec
+
+        # --- TROVA L'INIZIO (3 Strati) ---
+        found_start = False
+        
+        # Strato 1: Marker post-lettura (es. "parola del signore")
         for i, s in enumerate(segments):
             if s.start > 1200: break
             if any(m in s.text.lower() for m in start_markers):
                 if i + 1 < len(segments):
                     start_idx = i + 1
                     start_sec = segments[start_idx].start
-                    self.log_message.emit(f"📍 Inizio dopo formula: '{s.text}' ({int(s.end)}s)")
+                    self.log_message.emit(f"📍 Inizio (Strato 1, post-lettura): '{s.text}' ({int(s.end)}s)")
+                    found_start = True
                     break
-        else:
-            self.log_message.emit("⚠️ Nessun marker liturgico trovato. Fallback 0s.")
+                    
+        # Strato 2: Marker pre-meditazione (es. "meditazione di")
+        if not found_start:
+            for i, s in enumerate(segments):
+                if s.start > 1200: break
+                if any(m in s.text.lower() for m in pre_markers):
+                    start_idx = i
+                    start_sec = segments[start_idx].start
+                    self.log_message.emit(f"📍 Inizio (Strato 2, pre-meditazione): '{s.text}' ({int(start_sec)}s)")
+                    found_start = True
+                    break
+                    
+        # Strato 3: Fallback euristico temporale (almeno 6 minuti, circa)
+        if not found_start:
+            # Cerca il primo segmento dopo 360s (6 min)
+            for i, s in enumerate(segments):
+                if s.start >= 360:
+                    start_idx = i
+                    start_sec = s.start
+                    self.log_message.emit(f"⚠️ Inizio (Strato 3, fallback temporale): ({int(start_sec)}s)")
+                    break
 
-        # 2. TROVA LA FINE (Pre-Invocazioni)
+        # --- TROVA LA FINE (3 Strati) ---
+        found_end = False
+        
+        # Troviamo tutte le invocazioni
+        invocations = []
         for i in range(start_idx, len(segments)):
             text_low = segments[i].text.lower()
             if any(m in text_low for m in invocation_markers):
-                if i > start_idx:
-                    end_sec = segments[i-1].end
-                    self.log_message.emit(f"📍 Fine prima di invocazione: '{segments[i].text}' ({int(end_sec)}s)")
-                else:
-                    end_sec = segments[i].start
-                break
+                invocations.append((segments[i].start, segments[i].end, i))
         
+        # Ignoriamo le invocazioni che capitano nei primi 3 minuti della meditazione (troppo presto per finire)
+        valid_invocations = [inv for inv in invocations if inv[0] > start_sec + 180]
+        
+        if valid_invocations:
+            # Strato 2: Controllo densità (almeno 3 invocazioni in 60s indicano che sono iniziate le preghiere dei fedeli)
+            for j, inv in enumerate(valid_invocations):
+                window_end = inv[0] + 60.0
+                count_in_window = sum(1 for v in valid_invocations[j:] if v[0] <= window_end)
+                if count_in_window >= 3:
+                    end_sec = inv[0]
+                    self.log_message.emit(f"📍 Fine (Strato 2, densità invocazioni): ({int(end_sec)}s)")
+                    found_end = True
+                    break
+            
+            # Strato 1: Se la densità non supera la soglia, usiamo il primo marker valido
+            if not found_end:
+                end_sec = valid_invocations[0][0]
+                self.log_message.emit(f"📍 Fine (Strato 1, primo marker): '{segments[valid_invocations[0][2]].text}' ({int(end_sec)}s)")
+                found_end = True
+
+        # Strato 3: Silenzio lungo con ffmpeg
+        if not found_end and audio_path and os.path.exists(audio_path):
+            self.log_message.emit("Ricerca silenzio lungo come fallback (Strato 3)...")
+            try:
+                import subprocess
+                cmd = [
+                    "ffmpeg", "-i", audio_path,
+                    "-af", "silencedetect=noise=-30dB:d=4.0",
+                    "-f", "null", "-"
+                ]
+                result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='ignore', creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                
+                min_silence_time = start_sec + 240 # Almeno 4 minuti di meditazione
+                for line in result.stderr.split('\n'):
+                    if "silence_start:" in line:
+                        parts = line.split("silence_start:")
+                        if len(parts) > 1:
+                            try:
+                                val = float(parts[1].split()[0])
+                                if val > min_silence_time:
+                                    end_sec = val
+                                    self.log_message.emit(f"📍 Fine (Strato 3, silenzio lungo): ({int(end_sec)}s)")
+                                    found_end = True
+                                    break
+                            except ValueError: pass
+            except Exception as e:
+                logger.warning(f"Errore ffmpeg silencedetect: {e}")
+                
+        if not found_end:
+            # Fallback definitivo: 8 minuti dopo l'inizio
+            end_sec = min(segments[-1].end, start_sec + 480)
+            self.log_message.emit(f"⚠️ Fine (Fallback assoluto 8 min): ({int(end_sec)}s)")
+
         return start_sec, end_sec

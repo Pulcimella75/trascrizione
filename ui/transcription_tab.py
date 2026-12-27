@@ -22,6 +22,7 @@ from core.transcriber import (
 from core.downloader import YouTubeDownloaderWorker
 from core.meditation_extractor import MeditationFinderWorker
 from core.model_manager import get_local_models
+from core.ytdlp_updater import YtDlpCheckWorker, YtDlpUpdateWorker
 from ui.queue_panel import QueuePanel, QueueItem, FileStatus
 from ui.video_navigator import VideoNavigatorDialog
 
@@ -148,6 +149,9 @@ class TranscriptionTab(QWidget):
         self._settings = AppSettings()
         self._worker: TranscriberWorker | None = None
         self._yt_worker: YouTubeDownloaderWorker | None = None
+        self._ytdlp_check_worker: YtDlpCheckWorker | None = None
+        self._ytdlp_update_worker: YtDlpUpdateWorker | None = None
+        self._ytdlp_auto_retry_used: set[str] = set()
         self._meditation_finder = None
         self._current_segments: list = []
         self._is_running = False
@@ -462,10 +466,77 @@ class TranscriptionTab(QWidget):
             QTimer.singleShot(200, lambda it=item: self._download_youtube(it))
             return
 
+        # Errore in fase di download YouTube: verifica automaticamente la versione di yt-dlp
+        if is_youtube_item and item.file_path.startswith("http"):
+            self._update_status("Errore download — verifica versione yt-dlp in corso...")
+            self._ytdlp_check_worker = YtDlpCheckWorker(self)
+            self._ytdlp_check_worker.result.connect(
+                lambda info, it=item, err=error: self._on_ytdlp_check_after_error(it, err, info)
+            )
+            self._ytdlp_check_worker.start()
+            return
+
         self.queue_panel.update_status(item.file_path, FileStatus.ERROR, error)
         QMessageBox.warning(
             self, "Errore trascrizione",
             f"Errore su '{Path(item.file_path).name}':\n{error}",
+        )
+        QTimer.singleShot(200, self._process_next)
+
+    def _on_ytdlp_check_after_error(self, item: QueueItem, error: str, info: dict):
+        installed = info.get("installed", "sconosciuta")
+        latest = info.get("latest")
+        available = info.get("update_available", False)
+        retry_key = item.source_url or item.file_path
+
+        if available and latest and retry_key not in self._ytdlp_auto_retry_used:
+            reply = QMessageBox.question(
+                self,
+                "Errore download YouTube — Aggiornamento yt-dlp disponibile",
+                f"Errore su '{Path(item.file_path).name}':\n{error}\n\n"
+                f"La versione di yt-dlp installata ({installed}) è obsoleta.\n"
+                f"È disponibile la versione {latest}.\n\n"
+                "Vuoi aggiornare yt-dlp ora e riprovare il download?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if reply == QMessageBox.Yes:
+                self._ytdlp_auto_retry_used.add(retry_key)
+                self._update_status(f"Aggiornamento yt-dlp {installed} → {latest} in corso...")
+                self._ytdlp_update_worker = YtDlpUpdateWorker(self)
+                self._ytdlp_update_worker.status.connect(self._update_status)
+                self._ytdlp_update_worker.finished.connect(
+                    lambda ok, msg, it=item, err=error: self._on_ytdlp_update_after_error(it, err, ok, msg)
+                )
+                self._ytdlp_update_worker.start()
+                return
+
+        extra = f"\n\n(yt-dlp installato: {installed}"
+        if latest:
+            extra += f", ultima disponibile: {latest}"
+        extra += ")"
+
+        self.queue_panel.update_status(item.file_path, FileStatus.ERROR, error)
+        QMessageBox.warning(
+            self, "Errore trascrizione",
+            f"Errore su '{Path(item.file_path).name}':\n{error}{extra}",
+        )
+        QTimer.singleShot(200, self._process_next)
+
+    def _on_ytdlp_update_after_error(self, item: QueueItem, orig_error: str, ok: bool, msg: str):
+        if ok:
+            self._update_status(f"{msg} Nuovo tentativo di download...")
+            if self._is_running:
+                QTimer.singleShot(200, lambda it=item: self._download_youtube(it))
+                return
+            self.queue_panel.update_status(item.file_path, FileStatus.WAITING)
+            QMessageBox.information(self, "Aggiornamento yt-dlp", msg)
+            return
+
+        self.queue_panel.update_status(item.file_path, FileStatus.ERROR, orig_error)
+        QMessageBox.warning(
+            self, "Errore aggiornamento yt-dlp",
+            f"Aggiornamento fallito:\n{msg}\n\nErrore download originale:\n{orig_error}",
         )
         QTimer.singleShot(200, self._process_next)
 

@@ -16,12 +16,11 @@ from PyQt5.QtWidgets import (
 
 from config.settings import AppSettings
 from ui.transcription_tab import TranscriptionTab
-from ui.editor_panel import EditorPanel
 from ui.model_manager_dialog import ModelManagerDialog
 from ui.custom_words_dialog import CustomWordsDialog
 from ui.settings_dialog import SettingsDialog
-from ui.prayers_tab import PrayersTab
-from ui.video_history_tab import VideoHistoryTab
+from ui.sant_egidio_tab import SantEgidioTab
+from ui.editor_panel import EditorDialog
 
 
 class MainWindow(QMainWindow):
@@ -83,19 +82,11 @@ class MainWindow(QMainWindow):
 
         # Tab 1: Trascrizione
         self.transcription_tab = TranscriptionTab()
-        self.tabs.addTab(self.transcription_tab, "🎙  Trascrizione")
+        self.tabs.addTab(self.transcription_tab, "🎙  Trascrizione Singola")
 
-        # Tab 2: Editor
-        self.editor_panel = EditorPanel()
-        self.tabs.addTab(self.editor_panel, "✏️  Editor Testo")
-
-        # Tab 3: Archivio Preghiere
-        self.prayers_tab = PrayersTab()
-        self.tabs.addTab(self.prayers_tab, "📚  Archivio Preghiere")
-
-        # Tab 4: Elenco Video YouTube
-        self.history_tab = VideoHistoryTab()
-        self.tabs.addTab(self.history_tab, "🎬  Archivio Video")
+        # Tab 2: Canale Sant'Egidio (Master-Detail)
+        self.sant_egidio_tab = SantEgidioTab()
+        self.tabs.addTab(self.sant_egidio_tab, "🙏  Canale Sant'Egidio")
 
         self.setCentralWidget(self.tabs)
 
@@ -128,19 +119,13 @@ class MainWindow(QMainWindow):
             self._on_transcription_ready)
         self.transcription_tab.status_update.connect(
             self.status_bar.showMessage)
-        self.history_tab.request_transcription.connect(
-            self.prayers_tab.start_agent_manual)
 
     def _on_transcription_ready(self, file_path: str, text: str):
-        """Quando una trascrizione è pronta, caricala nell'editor e cambia tab."""
-        self.editor_panel.set_source(file_path)
-        if self.editor_panel.editor.toPlainText().strip():
-            # Se c'è già del testo, aggiungi separatore
-            self.editor_panel.editor.append("\n\n─────────────────────────\n")
-            self.editor_panel.editor.append(text)
-        else:
-            self.editor_panel.set_text(text)
-        self.tabs.setCurrentIndex(1)  # passa all'editor
+        """Quando una trascrizione è pronta, apri l'editor in una dialog separata."""
+        dlg = EditorDialog(self, title="Risultato Trascrizione Singola")
+        dlg.set_source(file_path)
+        dlg.set_text(text)
+        dlg.exec_()
 
     # ── Dialog ────────────────────────────────────────────────────────────
 

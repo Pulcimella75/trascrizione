@@ -4,8 +4,12 @@
         "questa è la parola del signore",
         "vangelo del signore",
         "parola di dio",
-        "parola di salvezza",
         "lode a te o cristo"
+    ],
+    "pre_meditation_markers": [
+        "Care sorelle e cari fratelli",
+        "Cari fratelli e care sorelle",
+        "Cari fratelli e sorelle"
     ],
     "end_invocation_markers": [
         "preghiamo",

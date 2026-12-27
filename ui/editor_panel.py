@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QToolBar, QAction,
     QTextEdit, QPushButton, QLabel, QComboBox, QSpinBox,
     QFileDialog, QMessageBox, QSizePolicy, QInputDialog,
-    QGroupBox,
+    QGroupBox, QDialog
 )
 
 from config.settings import AppSettings
@@ -376,3 +376,28 @@ class EditorPanel(QWidget):
         )
         if reply == QMessageBox.Yes:
             self.clear()
+
+
+class EditorDialog(QDialog):
+    """Finestra popup che contiene l'EditorPanel."""
+    def __init__(self, parent=None, title="Editor Testo Testuale"):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(800, 600)
+        layout = QVBoxLayout(self)
+        self.editor_panel = EditorPanel(self)
+        layout.addWidget(self.editor_panel)
+        
+        # Bottone per chiudere
+        btn_close = QPushButton("Chiudi")
+        btn_close.clicked.connect(self.accept)
+        layout.addWidget(btn_close, alignment=Qt.AlignRight)
+
+    def set_text(self, text: str):
+        self.editor_panel.set_text(text)
+        
+    def set_html(self, html: str):
+        self.editor_panel.set_html(html)
+        
+    def set_source(self, path: str):
+        self.editor_panel.set_source(path)

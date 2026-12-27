@@ -17,7 +17,7 @@ from core.logger import get_logger
 logger = get_logger("Downloader")
 
 def sanitize_filename(name: str) -> str:
-    return re.sub(r'[\\/*?Settings:"<>|]', "_", name)
+    return re.sub(r'[\\/*?:"<>|]', "_", name)
 
 def strip_ansi(text: str) -> str:
     return re.sub(r'\x1b\[[0-9;]*[mGKHF]', '', text)
@@ -90,7 +90,7 @@ class YouTubeDownloaderWorker(QThread):
     def _cleanup_output_family(self, output_template: str, final_wav: str):
         """Pulisce tutti i file parziali o corrotti della stessa scarica."""
         base = output_template.replace("%(ext)s", "")
-        for candidate in glob.glob(f"{base}*"):
+        for candidate in glob.glob(f"{glob.escape(base)}*"):
             try:
                 if os.path.isfile(candidate):
                     os.remove(candidate)
@@ -111,6 +111,11 @@ class YouTubeDownloaderWorker(QThread):
         self.progress.emit(10)
         
         info = None
+        selected_client = None
+        cookies_path = self.cookies_file if (self.cookies_file and os.path.isfile(self.cookies_file)) else ""
+        if self.cookies_file and not cookies_path:
+            logger.warning(f"File cookies non trovato, verrà ignorato: {self.cookies_file}")
+
         # Lista di client da provare per l'estrazione info
         clients = ['tv_embedded', 'android', 'ios', 'mweb', 'web']
         
@@ -120,13 +125,14 @@ class YouTubeDownloaderWorker(QThread):
                 'quiet': True, 'no_warnings': True,
                 'extractor_args': {'youtube': {'player_client': [client]}},
             }
-            if self.cookies_file and os.path.isfile(self.cookies_file):
-                ydl_opts['cookiefile'] = self.cookies_file
+            if cookies_path:
+                ydl_opts['cookiefile'] = cookies_path
                 
             try:
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     info = ydl.extract_info(self.url, download=False)
                     if info:
+                        selected_client = client
                         logger.info(f"Info estratte con client '{client}' per {self.v_id}")
                         break
             except Exception as e:
@@ -162,9 +168,10 @@ class YouTubeDownloaderWorker(QThread):
         
         # Formati da provare in ordine di successo stimato
         format_list = [
-            'bestaudio/best',                # Solo audio (preferito)
-            'best[height<=480]',             # Video bassa risoluzione (molto stabile)
-            'best'                           # Qualsiasi cosa
+            'bestaudio/best',
+            'bestaudio[ext=m4a]/bestaudio',
+            'best[height<=480]/bestvideo[height<=480]+bestaudio/best',
+            'best/bestvideo+bestaudio',
         ]
         
         def progress_hook(d):
@@ -178,53 +185,72 @@ class YouTubeDownloaderWorker(QThread):
         success = False
         last_err = ""
 
+        # Client da usare per il download: prima quello già funzionante in analisi, poi default yt-dlp
+        download_clients = [None]
+        if selected_client:
+            download_clients = [selected_client, None]
+
         for fmt in format_list:
-            self.status.emit(f"Tentativo formato: {fmt}...")
-            opts = {
-                'format': fmt,
-                'outtmpl': output_template,
-                'quiet': False,
-                'no_warnings': False,
-                'progress_hooks': [progress_hook],
-                'postprocessors': [{
-                    'key': 'FFmpegExtractAudio',
-                    'preferredcodec': 'wav',
-                    'preferredquality': '0',
-                }],
-                'postprocessor_args': ['-ar', '16000', '-ac', '1'],
-                'nocheckcertificate': True,
-            }
-            if self.cookies_file and os.path.isfile(self.cookies_file):
-                opts['cookiefile'] = self.cookies_file
+            if success:
+                break
+            for client in download_clients:
+                client_label = client if client else "default"
+                self.status.emit(f"Tentativo formato: {fmt} (client: {client_label})...")
+                opts = {
+                    'format': fmt,
+                    'outtmpl': output_template,
+                    'quiet': False,
+                    'no_warnings': False,
+                    'progress_hooks': [progress_hook],
+                    'postprocessors': [{
+                        'key': 'FFmpegExtractAudio',
+                        'preferredcodec': 'wav',
+                        'preferredquality': '0',
+                    }],
+                    'postprocessor_args': ['-ar', '16000', '-ac', '1'],
+                    'nocheckcertificate': True,
+                }
+                if client:
+                    opts['extractor_args'] = {'youtube': {'player_client': [client]}}
+                if cookies_path:
+                    opts['cookiefile'] = cookies_path
 
-            try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    ydl.download([self.url])
+                try:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        ydl.download([self.url])
 
-                    # Cerca il WAV con glob (il nome esatto puo' variare per chars speciali nel titolo)
-                    v_id_prefix = f"[{v_id}]"
-                    wav_candidates = glob.glob(os.path.join(self.temp_dir, f"{v_id_prefix}*.wav"))
-                    found_wav = ""
-                    for candidate in wav_candidates:
-                        if self.is_audio_file_valid(candidate):
-                            found_wav = candidate
+                        # Cerca il WAV senza glob (per evitare che [video_id] venga trattato come wildcard)
+                        v_id_prefix = f"[{v_id}]"
+                        found_wav = ""
+                        if self.is_audio_file_valid(final_wav):
+                            found_wav = final_wav
+                        else:
+                            for fname in os.listdir(self.temp_dir):
+                                if fname.startswith(v_id_prefix) and fname.endswith(".wav"):
+                                    candidate = os.path.join(self.temp_dir, fname)
+                                    if self.is_audio_file_valid(candidate):
+                                        found_wav = candidate
+                                        break
+
+                        if found_wav:
+                            final_wav = found_wav
+                            logger.info(f"WAV trovato e valido: {found_wav}")
+                            success = True
                             break
-
-                    if found_wav:
-                        final_wav = found_wav
-                        logger.info(f"WAV trovato e valido: {found_wav}")
-                        success = True
-                        break
-                    else:
-                        # Log dei file presenti per debug
-                        all_files = glob.glob(os.path.join(self.temp_dir, f"{v_id_prefix}*"))
-                        logger.warning(f"Formato '{fmt}': WAV non valido. File trovati: {all_files}")
-                        self._cleanup_output_family(output_template, final_wav)
-            except Exception as e:
-                last_err = str(e)
-                logger.error(f"Errore download formato '{fmt}' per {v_id}: {e}")
-                self._cleanup_output_family(output_template, final_wav)
-                continue
+                        else:
+                            # Log dei file presenti per debug
+                            all_files = [
+                                os.path.join(self.temp_dir, f)
+                                for f in os.listdir(self.temp_dir)
+                                if f.startswith(v_id_prefix)
+                            ]
+                            logger.warning(f"Formato '{fmt}' (client '{client_label}'): WAV non valido. File trovati: {all_files}")
+                            self._cleanup_output_family(output_template, final_wav)
+                except Exception as e:
+                    last_err = str(e)
+                    logger.error(f"Errore download formato '{fmt}' (client '{client_label}') per {v_id}: {e}")
+                    self._cleanup_output_family(output_template, final_wav)
+                    continue
 
         if not success:
             raise Exception(f"Tutti i tentativi di download sono falliti.\n{last_err}")
