@@ -55,6 +55,7 @@ class QueueItem:
     is_local: bool = False
     source_url: str = ""
     download_retries: int = 0
+    engine: str = "faster-whisper"
 
     @property
     def display_name(self) -> str:
@@ -205,8 +206,14 @@ class QueuePanel(QWidget):
     def _fill_row(self, row: int, item: QueueItem):
         self.table.setItem(row, self.COL_NAME,
                            self._cell(item.display_name))
+        if item.engine == "parakeet-v3":
+            model_label = "Parakeet v3 (CPU)"
+        elif item.engine == "gemini-transcribe":
+            model_label = "Gemini Transcribe 1"
+        else:
+            model_label = item.model
         self.table.setItem(row, self.COL_MODEL,
-                           self._cell(item.model))
+                           self._cell(model_label))
         self.table.setItem(row, self.COL_LANG,
                            self._cell(item.language))
         self.table.setItem(row, self.COL_RANGE,

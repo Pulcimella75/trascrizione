@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import (
 )
 
 from config.settings import AppSettings
+from core.transcriber import ENGINE_PARAKEET, ENGINE_GEMINI
 from ui.transcription_tab import TranscriptionTab
 from ui.model_manager_dialog import ModelManagerDialog
 from ui.custom_words_dialog import CustomWordsDialog
@@ -94,8 +95,14 @@ class MainWindow(QMainWindow):
         self.status_bar.addPermanentWidget(self.lbl_output_info)
 
     def _update_model_label(self):
-        self.lbl_model_info.setText(
-            f"  Modello: {self._settings.default_model}  ")
+        if self._settings.engine == ENGINE_PARAKEET:
+            self.lbl_model_info.setText("  Motore: Parakeet v3 (ONNX CPU)  ")
+        elif self._settings.engine == ENGINE_GEMINI:
+            self.lbl_model_info.setText("  Motore: Gemini Transcribe 1 (Cloud)  ")
+        else:
+            self.lbl_model_info.setText(
+                f"  Motore: faster-whisper ({self._settings.default_model} · {self._settings.whisper_device})  "
+            )
 
     def _update_output_label(self):
         self.lbl_output_info.setText(

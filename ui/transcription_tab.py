@@ -18,6 +18,7 @@ from PyQt5.QtWidgets import (
 from config.settings import AppSettings
 from core.transcriber import (
     TranscriberWorker, LANGUAGE_CODES, SUPPORTED_AUDIO, SUPPORTED_VIDEO,
+    ENGINE_WHISPER, ENGINE_PARAKEET, ENGINE_GEMINI, AVAILABLE_ENGINES,
 )
 from core.downloader import YouTubeDownloaderWorker
 from core.model_manager import get_local_models
@@ -212,10 +213,20 @@ class TranscriptionTab(QWidget):
         opt_layout = QFormLayout(opt_box)
         opt_layout.setSpacing(10)
 
+        # Motore
+        self.combo_engine = QComboBox()
+        for key, label in AVAILABLE_ENGINES.items():
+            self.combo_engine.addItem(label, key)
+        eng_idx = self.combo_engine.findData(self._settings.engine)
+        if eng_idx >= 0:
+            self.combo_engine.setCurrentIndex(eng_idx)
+        self.combo_engine.currentIndexChanged.connect(self._on_engine_changed)
+        opt_layout.addRow("Motore:", self.combo_engine)
+
         # Modello
         self.combo_model = QComboBox()
-        self._populate_models()
         opt_layout.addRow("Modello:", self.combo_model)
+        self._on_engine_changed()
 
         # Lingua
         self.combo_lang = QComboBox()
@@ -285,9 +296,28 @@ class TranscriptionTab(QWidget):
         else:
             self.combo_model.addItem("(nessun modello — scarica dal menu Modelli)")
 
+    def _on_engine_changed(self):
+        engine = self.combo_engine.currentData() or ENGINE_WHISPER
+        if engine == ENGINE_PARAKEET:
+            self.combo_model.clear()
+            self.combo_model.addItem("nemo-parakeet-tdt-0.6b-v3 (ONNX int8)")
+            self.combo_model.setEnabled(False)
+        elif engine == ENGINE_GEMINI:
+            self.combo_model.clear()
+            self.combo_model.addItem("gemini-transcribe-1 (Cloud)")
+            self.combo_model.setEnabled(False)
+        else:
+            self.combo_model.setEnabled(True)
+            self._populate_models()
+
     def refresh_models(self):
-        """Ricarica la lista modelli (dopo download/eliminazione)."""
-        self._populate_models()
+        """Ricarica la lista modelli (dopo download/eliminazione o cambio impostazioni)."""
+        self.combo_engine.blockSignals(True)
+        eng_idx = self.combo_engine.findData(self._settings.engine)
+        if eng_idx >= 0:
+            self.combo_engine.setCurrentIndex(eng_idx)
+        self.combo_engine.blockSignals(False)
+        self._on_engine_changed()
 
     # ── Drop / YouTube ────────────────────────────────────────────────────
 
@@ -337,7 +367,8 @@ class TranscriptionTab(QWidget):
             start_sec=start,
             end_sec=end,
             is_local=is_local,
-            source_url=path if is_youtube else ""
+            source_url=path if is_youtube else "",
+            engine=self.combo_engine.currentData() or ENGINE_WHISPER,
         )
         self.queue_panel.add_item(item)
 
@@ -351,26 +382,38 @@ class TranscriptionTab(QWidget):
                                     "Aggiungi file alla coda prima di avviare.")
             return
 
-        local_models = get_local_models(self._settings.model_dir)
-        if not local_models:
-            QMessageBox.warning(
-                self, "Nessun modello",
-                "Nessun modello faster-whisper trovato.\n"
-                "Scarica un modello dal menu Modelli → Gestione Modelli.")
-            return
+        whisper_items = [it for it in pending if it.engine == ENGINE_WHISPER]
+        if whisper_items:
+            local_models = get_local_models(self._settings.model_dir)
+            if not local_models:
+                QMessageBox.warning(
+                    self, "Nessun modello",
+                    "Nessun modello faster-whisper trovato.\n"
+                    "Scarica un modello dal menu Modelli → Gestione Modelli.")
+                return
 
-        local_set = set(local_models)
-        missing = sorted({
-            it.model for it in pending
-            if it.model not in local_set
-        })
-        if missing:
-            QMessageBox.warning(
-                self, "Modello non disponibile",
-                "Alcuni file in coda usano un modello non installato:\n"
-                + "\n".join(f"• {m}" for m in missing)
-                + "\n\nScarica il modello mancante o rimuovi e riaggiungi i file.")
-            return
+            local_set = set(local_models)
+            missing = sorted({
+                it.model for it in whisper_items
+                if it.model not in local_set
+            })
+            if missing:
+                QMessageBox.warning(
+                    self, "Modello non disponibile",
+                    "Alcuni file in coda usano un modello non installato:\n"
+                    + "\n".join(f"• {m}" for m in missing)
+                    + "\n\nScarica il modello mancante o rimuovi e riaggiungi i file.")
+                return
+
+        gemini_items = [it for it in pending if it.engine == ENGINE_GEMINI]
+        if gemini_items:
+            api_key = self._settings.gemini_api_key or os.environ.get("GEMINI_API_KEY")
+            if not api_key:
+                QMessageBox.warning(
+                    self, "API Key Gemini mancante",
+                    "Alcuni file in coda usano Gemini Transcribe 1, ma non è stata configurata alcuna API key.\n\n"
+                    "Inserisci la chiave in File → Impostazioni oppure imposta la variabile d'ambiente GEMINI_API_KEY.")
+                return
 
         self._is_running = True
         self._set_ui_running(True)
@@ -436,6 +479,10 @@ class TranscriptionTab(QWidget):
             custom_words=self._settings.custom_words,
             start_sec=item.start_sec,
             end_sec=item.end_sec,
+            engine=item.engine,
+            device=self._settings.whisper_device,
+            gemini_api_key=self._settings.gemini_api_key,
+            gemini_mode=self._settings.gemini_mode,
             parent=self,
         )
         self._worker.progress.connect(self.progress_bar.setValue)

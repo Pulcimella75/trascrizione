@@ -17,6 +17,10 @@ _DEFAULT_SETTINGS = {
     "default_language": "auto",
     "custom_words": [],
     "cookies_file": "",       # percorso file cookies.txt per YouTube
+    "engine": "faster-whisper",   # valid: "faster-whisper", "parakeet-v3", "gemini-transcribe"
+    "whisper_device": "auto",     # valid: "auto", "cuda", "cpu"
+    "gemini_api_key": "",
+    "gemini_mode": "smart",       # valid: "smart", "verbatim"
     "last_output_dir": "",
     "last_model_dir": "",
     "window_geometry": None,
@@ -125,6 +129,42 @@ class AppSettings:
     @cookies_file.setter
     def cookies_file(self, value: str):
         self._data["cookies_file"] = value
+        self.save()
+
+    @property
+    def engine(self) -> str:
+        return self._data.get("engine", "faster-whisper")
+
+    @engine.setter
+    def engine(self, value: str):
+        self._data["engine"] = value
+        self.save()
+
+    @property
+    def whisper_device(self) -> str:
+        return self._data.get("whisper_device", "auto")
+
+    @whisper_device.setter
+    def whisper_device(self, value: str):
+        self._data["whisper_device"] = value
+        self.save()
+
+    @property
+    def gemini_api_key(self) -> str:
+        return self._data.get("gemini_api_key", "")
+
+    @gemini_api_key.setter
+    def gemini_api_key(self, value: str):
+        self._data["gemini_api_key"] = value
+        self.save()
+
+    @property
+    def gemini_mode(self) -> str:
+        return self._data.get("gemini_mode", "smart")
+
+    @gemini_mode.setter
+    def gemini_mode(self, value: str):
+        self._data["gemini_mode"] = value
         self.save()
 
     def ensure_dirs(self):

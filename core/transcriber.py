@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import wave
 from pathlib import Path
 from typing import Optional
 
@@ -30,6 +31,33 @@ LANGUAGE_CODES = {
     "Português": "pt",
     "Español": "es",
 }
+
+ENGINE_WHISPER = "faster-whisper"
+ENGINE_PARAKEET = "parakeet-v3"
+ENGINE_GEMINI = "gemini-transcribe"
+
+AVAILABLE_ENGINES = {
+    ENGINE_WHISPER: "faster-whisper (Locale)",
+    ENGINE_PARAKEET: "Parakeet TDT 0.6B v3 (Locale ONNX CPU)",
+    ENGINE_GEMINI: "Gemini Transcribe 1 (Cloud API)",
+}
+
+GEMINI_LANGUAGE_CODES = {
+    "it": "it-IT",
+    "en": "en-US",
+    "fr": "fr-FR",
+    "pt": "pt-PT",
+    "es": "es-ES",
+}
+
+
+def detect_cuda_available() -> bool:
+    """Rileva se CTranslate2 dispone di almeno una GPU CUDA utilizzabile."""
+    try:
+        import ctranslate2
+        return ctranslate2.get_cuda_device_count() > 0
+    except Exception:
+        return False
 
 
 class TranscriptionSegment:
@@ -71,6 +99,10 @@ class TranscriberWorker(QThread):
         custom_words: Optional[list] = None,
         start_sec: float = 0.0,
         end_sec: float = 0.0,
+        engine: str = ENGINE_WHISPER,
+        device: str = "auto",
+        gemini_api_key: str = "",
+        gemini_mode: str = "smart",
         parent=None,
     ):
         if parent:
@@ -84,6 +116,10 @@ class TranscriberWorker(QThread):
         self.custom_words = custom_words or []
         self.start_sec = start_sec
         self.end_sec = end_sec  # 0 = fino alla fine
+        self.engine = engine
+        self.device = device
+        self.gemini_api_key = gemini_api_key
+        self.gemini_mode = gemini_mode
         self._abort = False
         self.result_segments = []
 
@@ -107,6 +143,17 @@ class TranscriberWorker(QThread):
 
         # ── 1. Estrazione audio (FFmpeg funziona benissimo nel QThread) ──
         need_extraction = (suffix in SUPPORTED_VIDEO or self.start_sec > 0 or self.end_sec > 0)
+
+        if self.engine == ENGINE_PARAKEET and not need_extraction:
+            if suffix == ".wav":
+                try:
+                    with wave.open(str(file_path), "rb") as wf:
+                        if not (wf.getnchannels() == 1 and wf.getframerate() == 16000 and wf.getsampwidth() == 2):
+                            need_extraction = True
+                except Exception:
+                    need_extraction = True
+            else:
+                need_extraction = True
         
         if need_extraction:
             logger.info(f"Avvio estrazione audio per {file_path.name}")
@@ -141,7 +188,11 @@ class TranscriberWorker(QThread):
             "model_name": self.model_name,
             "language": resolved_language,
             "custom_words": self.custom_words,
-            "output_file": res_file
+            "output_file": res_file,
+            "engine": self.engine,
+            "device": self.device,
+            "gemini_api_key": self.gemini_api_key,
+            "gemini_mode": self.gemini_mode,
         }
         
         with open(cfg_file, "w", encoding="utf-8") as f:

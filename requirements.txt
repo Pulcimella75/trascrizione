@@ -4,3 +4,5 @@ yt-dlp>=2024.1
 python-docx>=1.1
 huggingface-hub>=0.22
 requests>=2.28
+onnx-asr[cpu,hub]
+google-genai>=3.8.0

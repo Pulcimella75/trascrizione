@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (
 )
 
 from config.settings import AppSettings
-from core.transcriber import LANGUAGE_CODES
+from core.transcriber import LANGUAGE_CODES, AVAILABLE_ENGINES, detect_cuda_available
 from core.model_manager import AVAILABLE_MODELS
 from core.ytdlp_updater import (
     get_installed_version, YtDlpCheckWorker, YtDlpUpdateWorker,
@@ -52,9 +52,28 @@ class SettingsDialog(QDialog):
         tx_form = QFormLayout(tx_box)
         tx_form.setSpacing(10)
 
+        self.combo_engine = QComboBox()
+        for key, label in AVAILABLE_ENGINES.items():
+            self.combo_engine.addItem(label, key)
+        tx_form.addRow("Motore default:", self.combo_engine)
+
         self.combo_model = QComboBox()
         self.combo_model.addItems(list(AVAILABLE_MODELS.keys()))
         tx_form.addRow("Modello default:", self.combo_model)
+
+        self.combo_device = QComboBox()
+        self.combo_device.addItem("Auto (GPU CUDA se disponibile)", "auto")
+        self.combo_device.addItem("GPU (CUDA)", "cuda")
+        self.combo_device.addItem("CPU", "cpu")
+        tx_form.addRow("Dispositivo Whisper:", self.combo_device)
+
+        if detect_cuda_available():
+            self.lbl_cuda_status = QLabel("✅ GPU CUDA rilevata")
+            self.lbl_cuda_status.setStyleSheet("color: #16a34a;")
+        else:
+            self.lbl_cuda_status = QLabel("ℹ️ Nessuna GPU CUDA — uso CPU")
+            self.lbl_cuda_status.setStyleSheet("color: #6b738f;")
+        tx_form.addRow("Stato hardware:", self.lbl_cuda_status)
 
         self.combo_lang = QComboBox()
         for display in LANGUAGE_CODES.keys():
@@ -62,6 +81,33 @@ class SettingsDialog(QDialog):
         tx_form.addRow("Lingua default:", self.combo_lang)
 
         layout.addWidget(tx_box)
+
+        # ── Gemini API ────────────────────────────────────────────────────
+        gemini_box = QGroupBox("☁️  Gemini API")
+        gemini_form = QFormLayout(gemini_box)
+        gemini_form.setSpacing(10)
+
+        key_row = QHBoxLayout()
+        self.edit_gemini_key = QLineEdit()
+        self.edit_gemini_key.setEchoMode(QLineEdit.Password)
+        self.edit_gemini_key.setPlaceholderText(
+            "Inserisci API key (o usa variabile GEMINI_API_KEY)")
+        self.btn_toggle_gemini_key = QPushButton("👁")
+        self.btn_toggle_gemini_key.setFixedWidth(34)
+        self.btn_toggle_gemini_key.setObjectName("btn_flat")
+        self.btn_toggle_gemini_key.setCheckable(True)
+        self.btn_toggle_gemini_key.setToolTip("Mostra/nascondi API key")
+        self.btn_toggle_gemini_key.toggled.connect(self._toggle_gemini_key_visibility)
+        key_row.addWidget(self.edit_gemini_key)
+        key_row.addWidget(self.btn_toggle_gemini_key)
+        gemini_form.addRow("API Key:", key_row)
+
+        self.combo_gemini_mode = QComboBox()
+        self.combo_gemini_mode.addItem("Smart (punteggiatura e pulizia automatica)", "smart")
+        self.combo_gemini_mode.addItem("Verbatim (trascrizione letterale)", "verbatim")
+        gemini_form.addRow("Modalità:", self.combo_gemini_mode)
+
+        layout.addWidget(gemini_box)
 
         # ── yt-dlp ────────────────────────────────────────────────────────
         ytdlp_box = QGroupBox("⬇️  yt-dlp (YouTube Downloader)")
@@ -116,25 +162,48 @@ class SettingsDialog(QDialog):
         if path:
             edit.setText(path)
 
+    def _toggle_gemini_key_visibility(self, visible: bool):
+        self.edit_gemini_key.setEchoMode(
+            QLineEdit.Normal if visible else QLineEdit.Password
+        )
+
     def _load(self):
         self.edit_output.setText(self._settings.output_dir)
         self.edit_models.setText(self._settings.model_dir)
         self.edit_temp.setText(self._settings.temp_dir)
 
+        eng_idx = self.combo_engine.findData(self._settings.engine)
+        if eng_idx >= 0:
+            self.combo_engine.setCurrentIndex(eng_idx)
+
         model_idx = self.combo_model.findText(self._settings.default_model)
         if model_idx >= 0:
             self.combo_model.setCurrentIndex(model_idx)
+
+        dev_idx = self.combo_device.findData(self._settings.whisper_device)
+        if dev_idx >= 0:
+            self.combo_device.setCurrentIndex(dev_idx)
 
         lang_idx = self.combo_lang.findText(self._settings.default_language)
         if lang_idx >= 0:
             self.combo_lang.setCurrentIndex(lang_idx)
 
+        self.edit_gemini_key.setText(self._settings.gemini_api_key)
+
+        gmode_idx = self.combo_gemini_mode.findData(self._settings.gemini_mode)
+        if gmode_idx >= 0:
+            self.combo_gemini_mode.setCurrentIndex(gmode_idx)
+
     def _save_and_close(self):
         self._settings.output_dir   = self.edit_output.text()
         self._settings.model_dir    = self.edit_models.text()
         self._settings.temp_dir     = self.edit_temp.text()
-        self._settings.default_model   = self.combo_model.currentText()
+        self._settings.engine           = self.combo_engine.currentData() or self._settings.engine
+        self._settings.default_model    = self.combo_model.currentText()
+        self._settings.whisper_device   = self.combo_device.currentData() or "auto"
         self._settings.default_language = self.combo_lang.currentText()
+        self._settings.gemini_api_key   = self.edit_gemini_key.text().strip()
+        self._settings.gemini_mode      = self.combo_gemini_mode.currentData() or "smart"
         self._settings.ensure_dirs()
         self.accept()
 
