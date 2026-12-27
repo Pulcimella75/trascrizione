@@ -1,10 +1,51 @@
 """
 core/exporter.py
-Esportazione del testo trascritto in TXT e DOCX con formattazione.
+Esportazione del testo trascritto in TXT e DOCX.
 """
 
 import os
 from pathlib import Path
+
+# Un silenzio così lungo fra due segmenti apre un nuovo paragrafo
+PARAGRAPH_PAUSE_SEC = 1.5
+# Oltre questa lunghezza il paragrafo si chiude alla prima fine frase
+PARAGRAPH_MAX_CHARS = 700
+
+
+def build_text(segments: list) -> str:
+    """Unisce i segmenti in paragrafi."""
+    paragraphs = []
+    prev_end = None
+    for seg in segments:
+        if not seg.text:
+            continue
+        current = paragraphs[-1] if paragraphs else ""
+        new_paragraph = (
+            prev_end is None
+            or seg.start - prev_end >= PARAGRAPH_PAUSE_SEC
+            or (len(current) >= PARAGRAPH_MAX_CHARS and current.endswith((".", "?", "!", "…")))
+        )
+        if new_paragraph:
+            paragraphs.append(seg.text)
+        else:
+            paragraphs[-1] = f"{current} {seg.text}"
+        prev_end = seg.end
+    return "\n\n".join(paragraphs)
+
+
+def save_transcription(text: str, output_dir: str, stem: str) -> str:
+    """
+    Salva il testo in TXT senza mai sovrascrivere file esistenti.
+    Restituisce il percorso del file.
+    """
+    folder = Path(output_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    path, n = folder / f"{stem}.txt", 1
+    while path.exists():
+        n += 1
+        path = folder / f"{stem} ({n}).txt"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
 
 
 def export_txt(html_text: str, output_path: str) -> str:

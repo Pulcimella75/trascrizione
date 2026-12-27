@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import wave
 from pathlib import Path
 from typing import Optional
@@ -72,6 +73,10 @@ class TranscriptionSegment:
         return f"[{self.start:.1f}s→{self.end:.1f}s] {self.text}"
 
 
+class _TranscriptionAborted(Exception):
+    """Eccezione interna per l'interruzione richiesta dall'utente."""
+
+
 class TranscriberWorker(QThread):
     """
     Worker thread per la trascrizione.
@@ -79,14 +84,14 @@ class TranscriberWorker(QThread):
     Segnali:
         progress(int)                  0–100
         status_message(str)            messaggio descrittivo corrente
-        segment_ready(str)             testo di un segmento appena trascritto
+        segment_ready(object)          TranscriptionSegment appena trascritto
         finished(list[TranscriptionSegment], str)  segmenti + percorso file sorgente
         error(str)                     messaggio di errore
     """
 
     progress = pyqtSignal(int)
     status_message = pyqtSignal(str)
-    segment_ready = pyqtSignal(str)
+    segment_ready = pyqtSignal(object)
     finished = pyqtSignal(list, str)
     error = pyqtSignal(str)
 
@@ -121,14 +126,37 @@ class TranscriberWorker(QThread):
         self.gemini_api_key = gemini_api_key
         self.gemini_mode = gemini_mode
         self._abort = False
+        self._process: Optional[subprocess.Popen] = None
+        self._process_lock = threading.Lock()
         self.result_segments = []
 
     def abort(self):
-        self._abort = True
+        """Interrompe subito: termina anche il processo esterno in corso."""
+        with self._process_lock:
+            self._abort = True
+            if self._process and self._process.poll() is None:
+                try:
+                    self._process.kill()
+                except OSError:
+                    pass
+
+    def _spawn(self, cmd: list, **kwargs) -> subprocess.Popen:
+        """Avvia un processo esterno in modo che abort() possa terminarlo."""
+        with self._process_lock:
+            if self._abort:
+                raise _TranscriptionAborted()
+            self._process = subprocess.Popen(
+                cmd,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                **kwargs,
+            )
+            return self._process
 
     def run(self):
         try:
             self._transcribe()
+        except _TranscriptionAborted:
+            logger.info("Trascrizione interrotta dall'utente.")
         except Exception as e:
             self.error.emit(str(e))
 
@@ -204,21 +232,19 @@ class TranscriberWorker(QThread):
         logger.info(f"Lancio sottoprocesso isolato per il modello da: {script_path}")
         
         try:
-            c_flags = 0
-            if os.name == "nt":
-                c_flags = subprocess.CREATE_NO_WINDOW
-
             logger.debug(f"Esecuzione: {sys.executable} {script_path}")
-            process = subprocess.Popen(
+            process = self._spawn(
                 [sys.executable, script_path, cfg_file],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 encoding='utf-8',
                 errors='replace',
-                creationflags=c_flags,
                 bufsize=1 # Line buffered
             )
+        except _TranscriptionAborted:
+            self._cleanup_files(outputs_to_clean)
+            raise
         except Exception as e:
             logger.error(f"Impossibile avviare il sottoprocesso: {e}")
             self.error.emit(f"Errore avvio motore: {e}")
@@ -226,6 +252,7 @@ class TranscriberWorker(QThread):
             return
         
         segments = []
+        engine_error = ""
         # Leggiamo in loop gli aggiornamenti dal processo separato
         try:
             while True:
@@ -234,24 +261,8 @@ class TranscriberWorker(QThread):
                     break
                     
                 if self._abort:
-                    try:
-                        process.terminate()
-                        try:
-                            process.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
-                            process.wait()
-                    except OSError:
-                        pass
-                    finally:
-                        if process.stdout:
-                            try:
-                                process.stdout.close()
-                            except Exception:
-                                pass
-                    self._cleanup_files(outputs_to_clean)
-                    return
-                    
+                    break
+
                 line = line.strip()
                 if not line: continue
                 
@@ -264,13 +275,11 @@ class TranscriberWorker(QThread):
                     elif mtype == "progress":
                         self.progress.emit(msg["val"])
                     elif mtype == "segment":
-                        ts = TranscriptionSegment(msg["text"], msg["start"], msg["end"])
-                        self.segment_ready.emit(ts.text)
+                        self.segment_ready.emit(TranscriptionSegment(msg["text"], msg["start"], msg["end"]))
                         self.progress.emit(msg["pct"])
                     elif mtype == "error":
-                        self.error.emit(f"Errore processo AI: {msg['msg']}")
-                        self._cleanup_files(outputs_to_clean)
-                        return
+                        engine_error = f"Errore processo AI: {msg['msg']}"
+                        break
                     elif mtype == "done":
                         break
                 except json.JSONDecodeError:
@@ -278,11 +287,21 @@ class TranscriberWorker(QThread):
                     logger.debug(f"[SubProcess]: {line}")
         except Exception as e:
             logger.error(f"Errore durante la lettura del sottoprocesso: {e}")
-            self.error.emit(f"Errore comunicazione motore: {e}")
-                
+            engine_error = f"Errore comunicazione motore: {e}"
+            process.kill()
+
         process.stdout.close()
         ret_code = process.wait()
-        
+
+        if self._abort:
+            self._cleanup_files(outputs_to_clean)
+            raise _TranscriptionAborted()
+
+        if engine_error:
+            self._cleanup_files(outputs_to_clean)
+            self.error.emit(engine_error)
+            return
+
         if ret_code != 0:
             logger.error("Il sottoprocesso è andato in crash anomalo.")
             self.error.emit(f"Arresto anomalo del motore di trascrizione.\nAssicurati che la memoria sia sufficiente.")
@@ -358,14 +377,24 @@ class TranscriberWorker(QThread):
             output_path,
         ]
 
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"FFmpeg error:\n{result.stderr}")
+        try:
+            process = self._spawn(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            _, stderr = process.communicate()
+            if self._abort:
+                raise _TranscriptionAborted()
+            if process.returncode != 0:
+                raise RuntimeError(f"FFmpeg error:\n{stderr}")
+        except Exception:
+            self._cleanup_files([output_path])
+            raise
 
         return output_path
 

@@ -21,6 +21,7 @@ _DEFAULT_SETTINGS = {
     "whisper_device": "auto",     # valid: "auto", "cuda", "cpu"
     "gemini_api_key": "",
     "gemini_mode": "smart",       # valid: "smart", "verbatim"
+    "live_update_sec": 30,        # ogni quanti secondi si aggiorna il testo in diretta
     "last_output_dir": "",
     "last_model_dir": "",
     "window_geometry": None,
@@ -165,6 +166,15 @@ class AppSettings:
     @gemini_mode.setter
     def gemini_mode(self, value: str):
         self._data["gemini_mode"] = value
+        self.save()
+
+    @property
+    def live_update_sec(self) -> int:
+        return int(self._data.get("live_update_sec", 30))
+
+    @live_update_sec.setter
+    def live_update_sec(self, value: int):
+        self._data["live_update_sec"] = int(value)
         self.save()
 
     def ensure_dirs(self):

@@ -4,6 +4,7 @@ Entry point dell'applicazione di trascrizione.
 Avvio: python main.py
 """
 
+import logging
 import sys
 import os
 from pathlib import Path
@@ -61,7 +62,13 @@ def main():
     window = MainWindow()
     window.show()
 
-    sys.exit(app.exec_())
+    exit_code = app.exec_()
+    if window.transcription_tab.has_running_workers():
+        # Un download può non fermarsi subito: distruggere un QThread attivo
+        # farebbe andare in crash l'app, quindi si esce senza distruggerlo.
+        logging.shutdown()
+        os._exit(exit_code)
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":

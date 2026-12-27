@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import (
 
 from config.settings import AppSettings
 from core.transcriber import ENGINE_PARAKEET, ENGINE_GEMINI
+from ui.queue_panel import QueueItem
 from ui.transcription_tab import TranscriptionTab
 from ui.model_manager_dialog import ModelManagerDialog
 from ui.custom_words_dialog import CustomWordsDialog
@@ -30,6 +31,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._settings = AppSettings()
         self._settings.ensure_dirs()
+        self._editors: list[EditorDialog] = []
 
         self.setWindowTitle("Trascrizione Audio & Video")
         self.setMinimumSize(1000, 700)
@@ -111,17 +113,24 @@ class MainWindow(QMainWindow):
     # ── Segnali ───────────────────────────────────────────────────────────
 
     def _connect_signals(self):
-        self.transcription_tab.transcription_ready.connect(
-            self._on_transcription_ready)
+        self.transcription_tab.open_requested.connect(
+            self._open_transcription)
         self.transcription_tab.status_update.connect(
             self.status_bar.showMessage)
 
-    def _on_transcription_ready(self, file_path: str, text: str):
-        """Quando una trascrizione è pronta, apri l'editor in una dialog separata."""
-        dlg = EditorDialog(self, title="Risultato Trascrizione Singola")
-        dlg.set_source(file_path)
-        dlg.set_text(text)
-        dlg.exec_()
+    def _open_transcription(self, item: QueueItem):
+        """Apre una trascrizione completata in un editor che non blocca la coda."""
+        path = item.output_path or item.file_path
+        dlg = EditorDialog(self, title=f"Trascrizione — {os.path.basename(path)}")
+        dlg.set_source(path)
+        dlg.set_text(item.result_text)
+        self._editors.append(dlg)
+        dlg.finished.connect(lambda _, d=dlg: self._on_editor_closed(d))
+        dlg.show()
+
+    def _on_editor_closed(self, dlg: EditorDialog):
+        self._editors.remove(dlg)
+        dlg.deleteLater()
 
     # ── Dialog ────────────────────────────────────────────────────────────
 
@@ -169,6 +178,10 @@ class MainWindow(QMainWindow):
                 pass
 
     def closeEvent(self, event):
+        for dlg in list(self._editors):
+            if not dlg.close():
+                event.ignore()
+                return
         self.transcription_tab.shutdown()
         self._settings.set(
             "window_geometry",
