@@ -56,6 +56,7 @@ class QueueItem:
     source_url: str = ""
     download_retries: int = 0
     engine: str = "faster-whisper"
+    result_text: str = ""
 
     @property
     def display_name(self) -> str:
@@ -84,10 +85,12 @@ class QueuePanel(QWidget):
     Segnali:
         item_selected(QueueItem)    un elemento è selezionato
         queue_cleared()
+        open_requested(QueueItem)   richiesta di aprire una trascrizione completata
     """
 
     item_selected = pyqtSignal(object)
     queue_cleared = pyqtSignal()
+    open_requested = pyqtSignal(object)
 
     COL_NAME    = 0
     COL_MODEL   = 1
@@ -136,10 +139,16 @@ class QueuePanel(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
+        self.table.itemDoubleClicked.connect(lambda _: self._open_selected())
+        self.table.setMinimumHeight(110)
         layout.addWidget(self.table)
 
         # Pulsanti
         btn_row = QHBoxLayout()
+        self.btn_open = QPushButton("📄  Apri trascrizione")
+        self.btn_open.setEnabled(False)
+        self.btn_open.clicked.connect(self._open_selected)
+        btn_row.addWidget(self.btn_open)
         self.btn_remove = QPushButton("🗑  Rimuovi selezionato")
         self.btn_remove.setObjectName("btn_flat")
         self.btn_remove.clicked.connect(self._remove_selected)
@@ -168,6 +177,7 @@ class QueuePanel(QWidget):
                 item.error_msg = error_msg
                 self._refresh_row(i)
                 break
+        self._update_open_button()
 
     def update_item_path(self, item: QueueItem, new_path: str):
         """Aggiorna il percorso file di un elemento e aggiorna la riga nella tabella."""
@@ -242,7 +252,23 @@ class QueuePanel(QWidget):
 
     # ── Slot ──────────────────────────────────────────────────────────────
 
+    def _selected_result(self) -> Optional[QueueItem]:
+        """Elemento selezionato, se ha una trascrizione da aprire."""
+        row = self.table.currentRow()
+        if 0 <= row < len(self._items) and self._items[row].status == FileStatus.DONE:
+            return self._items[row]
+        return None
+
+    def _update_open_button(self):
+        self.btn_open.setEnabled(self._selected_result() is not None)
+
+    def _open_selected(self):
+        item = self._selected_result()
+        if item:
+            self.open_requested.emit(item)
+
     def _on_selection_changed(self):
+        self._update_open_button()
         rows = self.table.selectedItems()
         if rows:
             row = self.table.currentRow()

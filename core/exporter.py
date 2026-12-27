@@ -1,10 +1,75 @@
 """
 core/exporter.py
-Esportazione del testo trascritto in TXT e DOCX con formattazione.
+Esportazione del testo trascritto in TXT, SRT e DOCX.
 """
 
 import os
 from pathlib import Path
+
+# Un silenzio così lungo fra due segmenti apre un nuovo paragrafo
+PARAGRAPH_PAUSE_SEC = 1.5
+# Oltre questa lunghezza il paragrafo si chiude alla prima fine frase
+PARAGRAPH_MAX_CHARS = 700
+
+
+def _clock(seconds: float) -> str:
+    s = int(seconds)
+    if s >= 3600:
+        return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
+def build_text(segments: list, timestamps: bool = False) -> str:
+    """Unisce i segmenti in paragrafi, con minutaggio iniziale opzionale."""
+    paragraphs = []   # [inizio, testo]
+    prev_end = None
+    for seg in segments:
+        if not seg.text:
+            continue
+        current = paragraphs[-1][1] if paragraphs else ""
+        new_paragraph = (
+            prev_end is None
+            or seg.start - prev_end >= PARAGRAPH_PAUSE_SEC
+            or (len(current) >= PARAGRAPH_MAX_CHARS and current.endswith((".", "?", "!", "…")))
+        )
+        if new_paragraph:
+            paragraphs.append([seg.start, seg.text])
+        else:
+            paragraphs[-1][1] = f"{current} {seg.text}"
+        prev_end = seg.end
+    return "\n\n".join(
+        f"[{_clock(start)}] {text}" if timestamps else text
+        for start, text in paragraphs)
+
+
+def build_srt(segments: list) -> str:
+    """Crea i sottotitoli in formato SRT."""
+    def stamp(seconds: float) -> str:
+        ms = round(seconds * 1000)
+        return (f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:"
+                f"{ms // 1000 % 60:02d},{ms % 1000:03d}")
+
+    return "\n".join(
+        f"{i}\n{stamp(seg.start)} --> {stamp(seg.end)}\n{seg.text}\n"
+        for i, seg in enumerate((s for s in segments if s.text), start=1))
+
+
+def save_transcription(text: str, timed_segments: list, output_dir: str, stem: str) -> str:
+    """
+    Salva il testo in TXT e, se ci sono segmenti con i tempi, anche in SRT.
+    Non sovrascrive mai file esistenti. Restituisce il percorso del TXT.
+    """
+    folder = Path(output_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    name, n = stem, 1
+    while (folder / f"{name}.txt").exists() or (folder / f"{name}.srt").exists():
+        n += 1
+        name = f"{stem} ({n})"
+    txt_path = folder / f"{name}.txt"
+    txt_path.write_text(text, encoding="utf-8")
+    if timed_segments:
+        (folder / f"{name}.srt").write_text(build_srt(timed_segments), encoding="utf-8")
+    return str(txt_path)
 
 
 def export_txt(html_text: str, output_path: str) -> str:

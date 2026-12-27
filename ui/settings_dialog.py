@@ -80,6 +80,11 @@ class SettingsDialog(QDialog):
             self.combo_lang.addItem(display)
         tx_form.addRow("Lingua default:", self.combo_lang)
 
+        self.combo_live = QComboBox()
+        for sec in (30, 45, 60):
+            self.combo_live.addItem(f"Ogni {sec} secondi", sec)
+        tx_form.addRow("Aggiorna testo in diretta:", self.combo_live)
+
         layout.addWidget(tx_box)
 
         # ── Gemini API ────────────────────────────────────────────────────
@@ -188,6 +193,10 @@ class SettingsDialog(QDialog):
         if lang_idx >= 0:
             self.combo_lang.setCurrentIndex(lang_idx)
 
+        live_idx = self.combo_live.findData(self._settings.live_update_sec)
+        if live_idx >= 0:
+            self.combo_live.setCurrentIndex(live_idx)
+
         self.edit_gemini_key.setText(self._settings.gemini_api_key)
 
         gmode_idx = self.combo_gemini_mode.findData(self._settings.gemini_mode)
@@ -202,6 +211,7 @@ class SettingsDialog(QDialog):
         self._settings.default_model    = self.combo_model.currentText()
         self._settings.whisper_device   = self.combo_device.currentData() or "auto"
         self._settings.default_language = self.combo_lang.currentText()
+        self._settings.live_update_sec  = self.combo_live.currentData() or 30
         self._settings.gemini_api_key   = self.edit_gemini_key.text().strip()
         self._settings.gemini_mode      = self.combo_gemini_mode.currentData() or "smart"
         self._settings.ensure_dirs()

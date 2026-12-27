@@ -357,6 +357,7 @@ class EditorPanel(QWidget):
             return
         try:
             saved = export_txt(self.editor.toHtml(), path)
+            self.editor.document().setModified(False)
             self._settings.set("last_output_dir", str(Path(saved).parent))
             self.saved.emit(saved)
             QMessageBox.information(self, "Salvato", f"File TXT salvato:\n{saved}")
@@ -373,6 +374,7 @@ class EditorPanel(QWidget):
             return
         try:
             saved = export_docx(self.editor.toHtml(), path)
+            self.editor.document().setModified(False)
             self._settings.set("last_output_dir", str(Path(saved).parent))
             self.saved.emit(saved)
             QMessageBox.information(self, "Salvato", f"File DOCX salvato:\n{saved}")
@@ -403,6 +405,17 @@ class EditorDialog(QDialog):
         btn_close = QPushButton("Chiudi")
         btn_close.clicked.connect(self.accept)
         layout.addWidget(btn_close, alignment=Qt.AlignRight)
+
+    def done(self, result: int):
+        """Chiede conferma prima di chiudere se ci sono modifiche non salvate."""
+        if self.editor_panel.editor.document().isModified():
+            reply = QMessageBox.question(
+                self, "Modifiche non salvate",
+                "Hai modificato il testo senza salvarlo. Chiudere comunque?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if reply != QMessageBox.Yes:
+                return
+        super().done(result)
 
     def set_text(self, text: str):
         self.editor_panel.set_text(text)
