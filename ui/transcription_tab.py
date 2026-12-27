@@ -20,11 +20,9 @@ from core.transcriber import (
     TranscriberWorker, LANGUAGE_CODES, SUPPORTED_AUDIO, SUPPORTED_VIDEO,
 )
 from core.downloader import YouTubeDownloaderWorker
-from core.meditation_extractor import MeditationFinderWorker
 from core.model_manager import get_local_models
 from core.ytdlp_updater import YtDlpCheckWorker, YtDlpUpdateWorker
 from ui.queue_panel import QueuePanel, QueueItem, FileStatus
-from ui.video_navigator import VideoNavigatorDialog
 
 
 def _sec_to_mmss(sec: float) -> tuple[int, int]:
@@ -152,7 +150,6 @@ class TranscriptionTab(QWidget):
         self._ytdlp_check_worker: YtDlpCheckWorker | None = None
         self._ytdlp_update_worker: YtDlpUpdateWorker | None = None
         self._ytdlp_auto_retry_used: set[str] = set()
-        self._meditation_finder = None
         self._current_segments: list = []
         self._is_running = False
         self._build_ui()
@@ -313,14 +310,6 @@ class TranscriptionTab(QWidget):
         # Il download avviene prima della trascrizione
         self._add_to_queue(url, is_youtube=True)
         self.edit_yt_url.clear()
-
-    def add_videos_to_queue(self, video_list: list):
-        """Metodo pubblico per aggiungere una lista di video (da dizionario yt-dlp) alla coda."""
-        for video in video_list:
-            video_id = video.get('id')
-            if video_id:
-                url = f"https://www.youtube.com/watch?v={video_id}"
-                self._add_to_queue(url, is_youtube=True)
 
     def _add_to_queue(self, path: str, is_youtube: bool = False):
         model = self.combo_model.currentText()
@@ -553,8 +542,6 @@ class TranscriptionTab(QWidget):
             self._worker.abort()
         if self._yt_worker and self._yt_worker.isRunning():
             self._yt_worker.terminate()
-        if self._meditation_finder and self._meditation_finder.isRunning():
-            self._meditation_finder.abort()
         self._set_ui_running(False)
         self._update_status("Trascrizione interrotta.")
 

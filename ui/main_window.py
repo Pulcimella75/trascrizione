@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QFont, QIcon
 from PyQt5.QtWidgets import (
-    QMainWindow, QTabWidget, QWidget, QVBoxLayout,
+    QMainWindow, QWidget, QVBoxLayout,
     QStatusBar, QAction, QMenuBar, QLabel, QSplitter,
     QMessageBox,
 )
@@ -19,7 +19,6 @@ from ui.transcription_tab import TranscriptionTab
 from ui.model_manager_dialog import ModelManagerDialog
 from ui.custom_words_dialog import CustomWordsDialog
 from ui.settings_dialog import SettingsDialog
-from ui.sant_egidio_tab import SantEgidioTab
 from ui.editor_panel import EditorDialog
 
 
@@ -77,18 +76,8 @@ class MainWindow(QMainWindow):
     # ── Layout centrale ───────────────────────────────────────────────────
 
     def _build_central(self):
-        self.tabs = QTabWidget()
-        self.tabs.setTabPosition(QTabWidget.North)
-
-        # Tab 1: Trascrizione
         self.transcription_tab = TranscriptionTab()
-        self.tabs.addTab(self.transcription_tab, "🎙  Trascrizione Singola")
-
-        # Tab 2: Canale Sant'Egidio (Master-Detail)
-        self.sant_egidio_tab = SantEgidioTab()
-        self.tabs.addTab(self.sant_egidio_tab, "🙏  Canale Sant'Egidio")
-
-        self.setCentralWidget(self.tabs)
+        self.setCentralWidget(self.transcription_tab)
 
     # ── Status bar ────────────────────────────────────────────────────────
 

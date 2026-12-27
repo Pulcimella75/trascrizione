@@ -159,3 +159,4 @@ settings.json
 *.db
 outputs/
 temp/
+video_history.json
